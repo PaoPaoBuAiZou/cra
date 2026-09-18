@@ -1,0 +1,109 @@
+{
+  "schema_version": "3.0",
+  "dataset_version": "binary_easy_resplit_v3",
+  "split": {
+    "method": "fixed_production_dates_with_source_quotas",
+    "date_overlap_check": "passed"
+  },
+  "source_hashes": {
+    "outputs/hybrid_training_dataset_binary_v2/train.jsonl": "8f30ea2b8acd766c5e27f279ff8de81e24b90b35aad5011f15322b531fc83936",
+    "outputs/hybrid_training_dataset_binary_v2/validation.jsonl": "35237758a72e1f4e1ceb6c61433b410e6e53621eada10f1f62ad4697e5c07c8c",
+    "outputs/hybrid_training_dataset_binary_v2/test.jsonl": "7d5d6cb25e406d4d0e6301d5808d8c3aacb1e9d41eeb75ce597d33d326f65eba",
+    "outputs/binary_training_free/replacement_candidates_100_v1/selected_candidates.jsonl": "55835d0ed98d35c7005bc77e24e158233b857d7ff9fd5b860549f67a1227ec4b",
+    "configs/binary_dataset_resplit.yaml": "62fd7ddbf57c3f67161d20a617d4da18690fa72cfc44d9a374803d1924efdda3"
+  },
+  "partitions": {
+    "train": {
+      "path": "datasets/hybrid_training_dataset_binary_v3/train.jsonl",
+      "sha256": "6fb6908eccf3148a3ffd943c445fbf6b42cb64e5cfb914e97df8714612d83a27",
+      "samples": 100,
+      "dates": [
+        "2026-04-07",
+        "2026-04-10",
+        "2026-04-11",
+        "2026-04-14",
+        "2026-04-16",
+        "2026-04-23"
+      ],
+      "source_counts": {
+        "unadjusted_high_pass": 40,
+        "manual_adjustment": 21,
+        "unadjusted_low_pass": 39
+      },
+      "counts": {
+        "no_adjustment": 40,
+        "adjust_required": 60
+      },
+      "replacement_tiers": {
+        "supplemental_candidates": 18,
+        "direction_candidates": 21
+      }
+    },
+    "validation": {
+      "path": "datasets/hybrid_training_dataset_binary_v3/validation.jsonl",
+      "sha256": "689b460adb5621ec489dc3cb788f02ec2cfe4d49aac95dbd55bd4ef9c303dc7e",
+      "samples": 50,
+      "dates": [
+        "2026-04-01",
+        "2026-04-02",
+        "2026-04-17",
+        "2026-04-18",
+        "2026-04-20",
+        "2026-04-22"
+      ],
+      "source_counts": {
+        "unadjusted_low_pass": 20,
+        "unadjusted_high_pass": 20,
+        "manual_adjustment": 10
+      },
+      "counts": {
+        "adjust_required": 30,
+        "no_adjustment": 20
+      },
+      "replacement_tiers": {
+        "supplemental_candidates": 9,
+        "direction_candidates": 11
+      }
+    },
+    "test": {
+      "path": "datasets/hybrid_training_dataset_binary_v3/test.jsonl",
+      "sha256": "306c629753dd84e3bcad05c7c71b4f3a9a2fb661b28769f4e3ab02b3bec82083",
+      "samples": 50,
+      "dates": [
+        "2026-04-03",
+        "2026-04-08",
+        "2026-04-09",
+        "2026-04-13",
+        "2026-04-15",
+        "2026-04-21",
+        "2026-04-24"
+      ],
+      "source_counts": {
+        "unadjusted_high_pass": 20,
+        "manual_adjustment": 10,
+        "unadjusted_low_pass": 20
+      },
+      "counts": {
+        "no_adjustment": 20,
+        "adjust_required": 30
+      },
+      "replacement_tiers": {
+        "supplemental_candidates": 9,
+        "direction_candidates": 11
+      }
+    }
+  },
+  "selected_total": 200,
+  "old_unadjusted_low_pass_retained": 0,
+  "evaluation_scope": "retrospective_resplit_of_previously_screened_data_not_untouched_holdout",
+  "prediction_readiness": {
+    "checked": true,
+    "ready": true,
+    "samples": 200,
+    "actions_per_sample": 26,
+    "cache_hits": 5200,
+    "cache_writes": 0,
+    "cache_path": "data/cache/prediction/prediction_features.sqlite3",
+    "predictor_config": "outputs/hybrid_training_dataset_binary_v3/predictor_config.yaml"
+  }
+}

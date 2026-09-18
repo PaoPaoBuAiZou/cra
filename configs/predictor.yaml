@@ -1,0 +1,86 @@
+# =============================================================================
+# 新吸阻均值/标准差LightGBM模型的反事实预测配置
+#
+# 使用前提：先把单支烟CSV与同日期、同分片微波XLSX按(f208,f6)=(MapId,RowNumber)
+# 拼接，并将前轨1/2道结果保存为独立CSV。本适配器不会在每次动作评分时重复读取大型
+# XLSX。推荐文件名为“0401_1_merged.csv”，日期和分片号由下面正则命名组解析。
+# =============================================================================
+
+predictor:
+  backend: lightgbm_post_decision
+
+  models:
+    # pickle来自其他同学的新预测项目；只能加载来源可信的本地模型文件。
+    mean_model_path: data/prediction_models/mean_pred/model.pkl
+    std_model_path: data/prediction_models/std_pred/model.pkl
+
+  merged_data:
+    # 请将预拼接前轨CSV保存到该目录；目录可包含日期子目录，程序会递归扫描。
+    # 使用已准备好的合并数据；不需要原始生产CSV仍保留在旧路径。
+    root: data/prediction_data/front
+    # 原始控制窗口source_file示例：0401单支烟_2.csv。
+    raw_source_filename_regex: '(?P<date>\d{4})单支烟_(?P<part>\d+)\.csv$'
+    # 预拼接文件推荐命名：0401_2_merged.csv。
+    merged_filename_regex: '(?P<date>\d{4})_(?P<part>\d+)_merged\.csv$'
+    timestamp_field: f3
+    track_field: f6
+    # 外部权重使用前轨合并数据训练；model_tracks固定表示真正送入模型的数据轨道。
+    # supported_decision_rods仅在ignore_decision_rod=false时限制决策窗口来源。
+    model_tracks: [1, 2]
+    supported_decision_rods: [1, 2]
+    # 新实验忽略决策窗口道次差异；模型输入仍是同一时刻的前轨1/2道拼接数据。
+    # 设为false可恢复原来的道次适用性门禁。合并文件、时间片完整性检查仍执行。
+    ignore_decision_rod: true
+
+  window:
+    # 以决策窗口结束时刻T为锚点，读取[T-36s,T+32s)，构造30个10秒/2秒步长窗口。
+    history_before_seconds: 36
+    post_decision_seconds: 32
+    base_window_seconds: 10
+    stride_seconds: 2
+    minimum_rows_per_window: 400
+    gap_threshold_seconds: 60
+    action_delay_seconds: 0
+
+  # f63与f64可独立或组合调节。f64按自身delta修改；f63只触发实际重量响应链。
+  interventions:
+    weight_nominal_target: {device_field: f63, mode: add_delta}
+    weight_internal_target: {device_field: f64, mode: add_delta}
+
+  weight_response:
+    action_parameter: weight_nominal_target
+    linked_setpoint_fields: []
+    linked_setpoint_response_coefficient: 1.0
+    actual_weight_field: f95
+    actual_weight_response_coefficient: 1.0
+    # 19个生产日期、按“文件×道次”组内回归得到的历史相关性近似。
+    segment_response_coefficients:
+      f97: 0.868481
+      f98: 1.057951
+      f99: 1.059143
+      f100: 1.092073
+      f101: 0.918491
+    # 标定方法：within_file_and_rod_ols_slope；历史相关性拟合，不作因果解释。
+
+  runtime:
+    # 临时方向校正开关。true时，对于非空动作，将预测均值按不调控基线镜像：
+    # corrected_mean = baseline_mean - (raw_action_mean - baseline_mean)。
+    # 它只改变动作导致的均值变化方向，不改变不调控基线、标准差、动作输入特征或缓存。
+    # 预测模型方向问题解决后改为false，即可恢复模型原始输出。
+    invert_action_mean_change: true
+    # CSV按块扫描，避免一次把相邻三个大型分片全部载入内存。
+    csv_chunksize: 100000
+    # 同一窗口的当前26个动作复用原始时间片；LRU上限防止长训练持续增长内存。
+    raw_cache_entries: 16
+    feature_cache:
+      # 把每个“样本×动作”完成滚动统计和序列展开后的最终模型输入持久化。
+      # 命中后只执行LightGBM predict，不再读取数百MB的预拼接CSV。
+      enabled: true
+      path: data/cache/prediction/prediction_features.sqlite3
+      # read_write：缺失时从CSV计算并自动写入，适合预计算和开发；正式冻结实验可改为
+      # read_only，若有任一特征未预计算则立即报错，防止训练中途意外慢速扫描CSV。
+      # 正式运行冻结为read_only；此处不承诺新模型或配置仍会命中旧缓存。
+      # 若改变模型、响应系数、窗口或动作目录，应先临时改回read_write
+      # 重建缓存，严格验收后再冻结。
+      #mode: read_only
+      mode: read_write

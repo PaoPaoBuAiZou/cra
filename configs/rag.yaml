@@ -1,0 +1,371 @@
+# =============================================================================
+# 第二阶段RAG决策原型配置
+# =============================================================================
+
+retrieval:
+  # 新动作空间可以表达全部f63/f64组合，历史案例动作无需再投影或过滤。
+  # 保留该接口是为了将来再次收紧动作语义时可直接启用兼容性门禁。
+  case_action_policy:
+    enabled: false
+    decision_parameter: weight_nominal_target
+    decision_device_field: f63
+    linked_device_fields: [f64]
+    require_linked_actions: true
+    require_same_delta: true
+    delta_tolerance: 0.000001
+  # 当前阶段只召回调控成功的正样本案例。
+  # 达到相似度和统计量覆盖门槛后，只返回相似度最高的3条成功案例。
+  # 较小的Top-K可以减少冲突案例和提示词长度，并让案例奖励聚焦于最邻近工况。
+  positive_case_top_k: 3
+  # 相似度低于该阈值的案例不会返回。相似度为exp(-加权平均距离)，范围为0～1；
+  # 0.8是当前原型初值，应继续用人工标注的
+  # “相关案例/不相关案例”验证集标定。
+  minimum_similarity_score: 0.9
+  # 至少需要多少个“变量×统计量”同时存在才能认为相似度具备基本可信度。
+  # 例如5个变量各匹配mean和std，一共计10项；缺失项不会参与距离计算。
+  minimum_matched_statistics: 20
+  experience_top_k: 6
+  # 类型字段只用于内部兼容和筛选；当前活动内容均为Training-Free学习或验证优化经验，
+  # Prompt精简视图不会把经验类型发送给大模型。
+  accepted_experience_types:
+    - recommended
+    - principle
+  # 没有动作指导的通用原则已经转写到下方mechanism.knowledge，不再作为经验重复
+  # 发送。版本8中经过学习与验证优化、且带明确动作范围的旧principle继续作为经验
+  # 保留；它们的数据库类型名称不影响Prompt呈现。
+  exclude_non_actionable_principles: true
+  # 案例相似度只由变量统计特征决定，明确忽略机台和道次差异，不做过滤或加分。
+  # 每项距离 = weight * min(|query-case|/scale, 3)。mean描述水平，std描述波动，
+  # normalized_slope描述窗口内变化趋势；任一方缺少某项统计量时跳过该项。
+  # scale表示该统计量具有明显业务差异的大致尺度，当前值是原型初值。
+  numeric_features:
+    resistance:
+      mean: {weight: 3.0, scale: 2.0}
+      std: {weight: 1.5, scale: 2.0}
+      normalized_slope: {weight: 1.0, scale: 5.0}
+    resistance_target:
+      mean: {weight: 1.0, scale: 10.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 1.0}
+    actual_weight:
+      mean: {weight: 1.5, scale: 10.0}
+      std: {weight: 0.8, scale: 3.0}
+      normalized_slope: {weight: 0.5, scale: 5.0}
+    weight_nominal_target:
+      mean: {weight: 1.0, scale: 10.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 2.0}
+    weight_internal_target:
+      mean: {weight: 0.8, scale: 10.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 2.0}
+    speed:
+      mean: {weight: 0.8, scale: 1000.0}
+      std: {weight: 0.4, scale: 200.0}
+      normalized_slope: {weight: 0.3, scale: 500.0}
+    moisture:
+      mean: {weight: 0.8, scale: 0.3}
+      std: {weight: 0.4, scale: 0.1}
+      normalized_slope: {weight: 0.3, scale: 0.2}
+    chamber_pressure:
+      mean: {weight: 0.5, scale: 5.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 2.0}
+    circulation_pressure:
+      mean: {weight: 0.5, scale: 3.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 2.0}
+    first_selection_pressure:
+      mean: {weight: 0.5, scale: 3.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 2.0}
+    ventilation:
+      mean: {weight: 0.6, scale: 5.0}
+      std: {weight: 0.4, scale: 2.0}
+      normalized_slope: {weight: 0.2, scale: 3.0}
+    leakage:
+      mean: {weight: 0.5, scale: 10.0}
+      std: {weight: 0.3, scale: 3.0}
+      normalized_slope: {weight: 0.2, scale: 5.0}
+    needle_compensation:
+      mean: {weight: 0.8, scale: 5.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 2.0}
+    feed_coefficient:
+      mean: {weight: 0.8, scale: 5.0}
+      std: {weight: 0.3, scale: 1.0}
+      normalized_slope: {weight: 0.2, scale: 2.0}
+
+# =============================================================================
+# 吸阻调控机理与原理知识
+#
+# 当前仍固定发送全部10条、不做相似度检索，但API只使用每条经过审核的prompt_summary、
+# 标题、适用范围和相关变量。完整原理、推理提示、证据等级及文献继续保存在本配置中
+# 供本地审计，不给出具体调控参数、方向或幅度。
+# =============================================================================
+mechanism:
+  enabled: true
+  knowledge:
+    - mechanism_id: M01
+      title: 吸阻是气流通过多孔烟支结构形成的压降表征
+      prompt_summary: 吸阻是气流通过烟丝柱、卷烟纸和滤嘴等多孔结构产生的总压降，受通流能力、几何和材料状态共同影响；不能凭单一变量确定因果或直接推出动作。
+      statement: >
+        在规定流量和测试边界下，吸阻反映气流穿过烟丝柱、卷烟纸及滤嘴等多孔结构
+        时产生的总压降。结构的等效通流能力、几何尺寸和材料状态共同影响测量结果。
+      decision_implication: >
+        应把吸阻变化理解为多环节共同作用的结果，不能仅凭单一相关变量断言因果，
+        本条知识不直接规定任何调控动作。
+      applicability: 适用于解释吸阻均值与过程变量的关系；具体灵敏度需由当前牌号和设备数据标定。
+      evidence_level: 一般物理原理，现场定量关系待标定
+      related_variables: [吸阻值, 通风度, 漏气值, 烟条实际重量]
+      sources:
+        - {name: "CORESTA Guide No. 4: Pressure Drop and Draw Resistance", url: "https://www.coresta.org/sites/default/files/technical_documents/main/Guide-No04-Pressure-Drop_Jan19.pdf"}
+
+    - mechanism_id: M02
+      title: 重量对吸阻的影响通过烟丝柱结构和填充状态传递
+      prompt_summary: f63和f64是工艺设定，实际重量及分段重量才反映烟支结构；重量与吸阻的关系还受水分、来料和设备状态影响，不能视为固定线性因果。
+      statement: >
+        额定重量和内部重量目标值属于工艺设定，实际重量及其分段分布才是烟支结构
+        状态的观测量。重量变化可能伴随填充值、密度、压实程度和孔隙结构变化，进而
+        与吸阻变化相关，但这种关系会受到水分、来料和设备状态影响。
+      decision_implication: >
+        分析时应同时查看重量设定、实际重量、分段重量和其他状态变量，不能把设定值
+        与吸阻之间的统计相关性表述为固定线性因果。
+      applicability: 适用于重量相关变量与吸阻共同变化的窗口。
+      evidence_level: 工艺机理与历史数据共识，方向和系数需现场验证
+      related_variables: [烟条额定重量, 烟条内部额定重量, 烟条实际重量, 吸阻值]
+      sources:
+        - {name: "Tobacco Science & Technology: cigarette rod pressure-drop physical and data models", url: "https://www.tobst.cn/en/article/doi/10.16135/j.issn1002-0861.2025.0868"}
+
+    - mechanism_id: M03
+      title: 设定值到质量结果之间存在执行链路和响应迟滞
+      prompt_summary: 设定变化需经过执行、供丝和成形过程才可能反映到实际及分段重量，并最终影响质量；判断时应区分设定、过程响应和结果，并考虑迟滞与扰动。
+      statement: >
+        f63和f64是控制设定，不等同于烟支已经实现的实际重量。设定变化需要经过执行
+        机构、供丝与成形过程，才可能反映到f95及分段重量，并最终体现在质量指标上；
+        过程可能存在延迟、惯性和未建模扰动。
+      decision_implication: >
+        评价变量关系时应区分设定、过程响应和最终质量三个层次，并使用动作后的时间
+        窗口观察结果；本条不指定设定值应如何变化。
+      applicability: 适用于解释决策窗口与决策后32秒预测窗口之间的传导关系。
+      evidence_level: 控制过程一般原理，实际延迟由项目窗口配置近似
+      related_variables: [烟条额定重量, 烟条内部额定重量, 烟条实际重量]
+
+    - mechanism_id: M04
+      title: 总重量相同不代表烟支轴向结构完全相同
+      prompt_summary: 相同总重量可能对应不同的轴向分布和局部压实状态；应联合观察整体与分段重量的水平、波动和趋势，不能仅凭总重量推断内部结构。
+      statement: >
+        f95描述整体重量水平，f97至f101反映不同分段的重量状态。相同总重量可能对应
+        不同的轴向分布和局部压实状态，因此整体均值相近时仍可能出现不同的吸阻均值
+        或波动表现。
+      decision_implication: >
+        应联合观察整体重量和分段重量的一致性、波动及趋势，不根据总重量单独推断
+        烟支内部结构，也不由本条直接生成动作。
+      applicability: 适用于具有f95、f97至f101统计量或预测输入的窗口。
+      evidence_level: 结构组成原理，分段响应系数为数据校正量
+      related_variables: [烟条实际重量, 分段重量分布, 吸阻值]
+
+    - mechanism_id: M05
+      title: 吸阻均值偏移与吸阻波动是不同的质量现象
+      prompt_summary: 吸阻均值描述过程中心，标准差描述离散程度；应同时考虑均值相对目标的偏差、标准差和合格率，不能用其中一个指标替代其他指标。
+      statement: >
+        吸阻均值描述过程中心位置，标准差描述窗口内离散程度。均值接近目标但波动较大
+        时仍可能出现较多不合格烟支；波动较小但均值偏离目标时也可能造成系统性超差。
+      decision_implication: >
+        质量判断应同时考虑均值相对目标的偏差、标准差和合格率，不能用其中一个指标
+        替代另外两个，本条不包含调控参数建议。
+      applicability: 适用于所有具有吸阻目标、均值、标准差和合格率的窗口。
+      evidence_level: 统计学原理
+      related_variables: [吸阻值, 吸阻标准值, 吸阻合格率]
+
+    - mechanism_id: M06
+      title: 通风度和漏气状态会改变气流边界与测量表现
+      prompt_summary: 通风度和漏气变化可能改变气流边界及压降表现；当它们与吸阻同步异常时，应保留材料、成形或检测条件变化的解释，不能直接归因于重量。
+      statement: >
+        通风和漏气反映烟支气流通道及边界状态，它们的变化可能使相同内部结构呈现
+        不同的压降或测量结果。异常变化也可能来自材料、成形质量或检测条件变化。
+      decision_implication: >
+        当吸阻变化伴随通风度或漏气度异常时，应把气流边界变化视为一种可能解释，
+        不能直接归因于重量，也不能由本条推出具体动作。
+      applicability: 适用于同时具有通风度、漏气度和吸阻统计量的窗口。
+      evidence_level: 气流边界一般原理，设备字段含义需现场确认
+      related_variables: [通风度, 漏气值, 吸阻值]
+      sources:
+        - {name: "CORESTA Recommended Method No. 6: ventilation measurement principles", url: "https://www.coresta.org/sites/default/files/technical_documents/main/CRM_06_0.pdf"}
+
+    - mechanism_id: M07
+      title: 水分通过材料状态影响成形稳定性和通流结构
+      prompt_summary: 水分可能通过柔顺性、填充值、压缩响应和成形稳定性影响重量分布与吸阻；关系具有工况依赖性，水分明显变化时不能无条件外推历史重量规律。
+      statement: >
+        水分变化可能影响烟丝的柔顺性、填充值、压缩响应和成形稳定性，从而与重量
+        分布、结构孔隙和吸阻波动共同变化。该关系通常具有工况依赖性和非线性。
+      decision_implication: >
+        水分发生明显变化时，应把它作为解释重量—吸阻关系漂移的背景变量，而不是把
+        历史重量关系无条件外推到当前窗口。
+      applicability: 适用于水分统计量有效且出现水平、波动或趋势变化的窗口。
+      evidence_level: 材料与工艺经验性机理，需牌号级验证
+      related_variables: [烟丝水分, 烟条实际重量, 吸阻值]
+      sources:
+        - {name: "The Correlation Between Cigarette Pressure Drop and Moisture Content", url: "https://doi.org/10.2478/cttr-2013-0167"}
+
+    - mechanism_id: M08
+      title: 速度和风压变化可能形成共同过程扰动
+      prompt_summary: 速度及多项风压共同表征供丝、输送和成形工况；多变量同步变化可能是共同扰动，只能作为线索，不能直接确定故障或调控动作。
+      statement: >
+        车速、风室压力、循环风压力和一次分选风压力共同表征部分供丝、输送和成形工况。
+        多个指标同步变化时，吸阻或重量变化可能来自共同过程扰动，而非单一设定变量。
+      decision_implication: >
+        应利用这些变量的均值、标准差和趋势判断工况是否稳定；同步异常只能作为共同
+        扰动线索，不能直接确定具体故障或调控策略。
+      applicability: 适用于速度或风压统计量有效的窗口。
+      evidence_level: 工艺系统经验性机理，因果链需现场试验确认
+      related_variables: [机器生产速度, VE风室负压, VE循环风压, VE一次风选压力]
+
+    - mechanism_id: M09
+      title: 测量系统、时间对齐和数据基准会影响表观关系
+      prompt_summary: 传感器偏差、采样与时间对齐、量纲和目标更新会改变表观相关性；出现突变或反常关系时，应保留测量与对齐误差的解释。
+      statement: >
+        传感器偏差、采样频率、时间对齐、不同系统量纲以及目标值更新，都可能改变
+        变量之间的表观相关性。未经校准的数据混用可能把测量问题误认为工艺变化。
+      decision_implication: >
+        推理时应尊重数据质量门禁和统一时间窗口；出现突变或关系反常时需要保留测量
+        与对齐误差这一解释，不依据本条直接调整工艺参数。
+      applicability: 适用于跨文件、跨检测系统或出现统计关系突变的窗口。
+      evidence_level: 测量与数据工程一般原理
+      related_variables: [所有检测变量]
+      sources:
+        - {name: "CORESTA Guide No. 4: measurement influences and calibration", url: "https://www.coresta.org/sites/default/files/technical_documents/main/Guide-No04-Pressure-Drop_Jan19.pdf"}
+
+    - mechanism_id: M10
+      title: 历史相关性、预测结果和真实因果效果需要区分
+      prompt_summary: 相似案例和预测结果都不能证明当前动作必然有效；应综合窗口状态、案例一致性、经验条件与预测不确定性，证据冲突时降低置信度。
+      statement: >
+        相似案例说明历史上相近统计状态与某动作共同出现且结果有效，预测模型说明在
+        当前建模假设下的反事实估计；两者都不能单独证明动作在当前现场必然产生相同效果。
+      decision_implication: >
+        应综合当前窗口、多个案例的一致性、经验适用条件和预测不确定性，并对证据冲突
+        降低置信度；本条只限定推理方式，不规定任何参数、方向和幅度。
+      applicability: 适用于所有RAG决策和离线强化学习评价。
+      evidence_level: 因果推断与模型风险控制原则
+      related_variables: [所有变量]
+
+prompt:
+  window_statistics:
+    # 仅控制Prompt显示精度，不影响数据集、检索距离、预测输入或奖励计算。
+    significant_digits: 4
+    # 未在下面分组中出现的过程变量：保留数据覆盖、水平、主要分布范围和趋势。
+    default_statistics:
+      - count
+      - missing_rate
+      - mean
+      - std
+      - q05
+      - median
+      - q95
+      - change
+      - normalized_slope
+      - trend_r2
+      - iqr_outlier_rate
+    profiles:
+      # 核心质量/状态变量需要较完整地表达分布形态与异常情况，但删除重复性较高的
+      # q01、q25、q75、q99、range、iqr、mad和rms。
+      - name: core_quality
+        variables:
+          - resistance
+          - actual_weight
+          - moisture
+          - ventilation
+          - leakage
+          - weight_long_sd
+          - weight_short_sd
+        statistics:
+          - count
+          - missing_rate
+          - mean
+          - std
+          - min
+          - q05
+          - median
+          - q95
+          - max
+          - cv
+          - skewness
+          - kurtosis
+          - change
+          - normalized_slope
+          - trend_r2
+          - iqr_outlier_rate
+      # 目标值、上下限和控制设定通常在窗口内恒定，无需重复发送多个相同分位数。
+      # first/last/change用于识别窗口内是否发生过设定变化。
+      - name: target_and_setpoint
+        variables:
+          - resistance_target
+          - resistance_lower_offset
+          - resistance_upper_offset
+          - weight_nominal_target
+          - weight_internal_target
+          - ventilation_target
+        statistics:
+          - count
+          - missing_rate
+          - mean
+          - std
+          - first
+          - last
+          - change
+          - normalized_slope
+
+strategy:
+  # 决定哪些数据质量合格的窗口需要调用大模型，支持以下两种可对比方案：
+  #
+  # 1. rule_pass_rate：规则门控方案。仅当窗口单支吸阻合格率pass_rate低于
+  #    min_pass_rate时调用大模型，由大模型结合RAG证据输出调控策略。
+  # 2. llm_full_judgement：大模型自主判断方案。所有数据质量有效的窗口都调用
+  #    大模型，由大模型自行输出adjust或no_adjustment。提示词会隐藏规则系统预先
+  #    计算的status、quality_out_of_spec和reasons，避免规则结论直接暗示模型。
+  #
+  # 两种模式都会拒绝data_invalid窗口，缺少合格率的窗口在rule_pass_rate模式下
+  # 也不会调用模型。可通过decide命令的--input-mode临时覆盖此配置进行对比实验。
+  input_mode: "rule_pass_rate"
+  # reasoning_summary保留原英文键以兼容历史结果和训练数据，但内容不再只是结论式
+  # 短句。模型需要给出可审计的决策依据，覆盖状态、关键变量、RAG证据、动作理由和
+  # 不确定性。长度门禁可防止“案例支持调整”一类信息不足的摘要，也避免冗长输出。
+  reasoning_summary_min_chars: 100
+  reasoning_summary_max_chars: 1000
+  # 每次最多分别输出一个f63动作和一个f64动作。
+  max_actions: 2
+  # 先生成f63/f64二维网格，再根据当前人工证据进行保守筛选：
+  # - 屏蔽全部“只调f63、f64不动”的动作；
+  # - 默认屏蔽人工案例中未出现的反方向组合；
+  # - 人工案例实际出现过的f63=-3、f64=+2作为明确例外保留。
+  # 最终保留26个策略：1个不调控、6个纯f64、18个同方向双参数和1个历史反方向组合。
+  # 当前暂不在RAG在线决策中使用该目录做组合硬校验，也不自动补动作ID。目录仍作为
+  # Training-Free预测枚举的实验配置保留，后续需要时把下面开关改回true即可恢复。
+  enforce_preset_action_catalog: false
+  preset_action_grid:
+    parameters:
+      - {parameter: weight_nominal_target, code: f63, deltas: [-3, -2, -1, 0, 1, 2, 3]}
+      - {parameter: weight_internal_target, code: f64, deltas: [-3, -2, -1, 0, 1, 2, 3]}
+    filters:
+      exclude_single_parameter_actions: [weight_nominal_target]
+      exclude_opposite_direction_combinations: true
+      always_include_combinations:
+        - {weight_nominal_target: -3, weight_internal_target: 2}
+  # 白名单是自动策略输出的硬边界。任何越界结果都会被拒绝，不会静默截断。
+  allowed_actions:
+    weight_nominal_target:
+      device_field: f63
+      # 中文名称只用于向大模型解释动作含义；程序内部仍使用稳定的英文规范名。
+      name: 烟条额定重量
+      unit: mg
+      min_delta: -3.0
+      max_delta: 3.0
+      step: 1.0
+    weight_internal_target:
+      device_field: f64
+      # 中文名称只用于Prompt展示，不参与动作匹配、预测或奖励计算。
+      name: 烟条内部额定重量
+      unit: mg
+      min_delta: -3.0
+      max_delta: 3.0
+      step: 1.0

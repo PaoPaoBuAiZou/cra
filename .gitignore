@@ -1,0 +1,29 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+outputs/
+build/
+dist/
+
+# 大型数据、数据库、模型及运行产物（单独分发）
+/data/
+/config.local.yaml
+.env
+.env.*
+!.env.example
+*.log
+*.db
+*.db-*
+*.sqlite3
+*.sqlite3-*
+
+# 本机环境及编辑器状态
+.venv/
+venv/
+.idea/
+.vscode/
+.agents/
+.codex/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,43 @@
+# 日常运行只需编辑本文件，然后在 IDE 中运行 train.py 或 test.py。
+# 所有相对路径均相对于项目根目录，而不是 IDE 的工作目录。
+configs:
+  rag: configs/rag.yaml
+  training: configs/training.yaml
+  predictor: configs/predictor.yaml
+
+knowledge:
+  baseline: data/ctrl_knowledge.db
+  training: data/ctrl_training.db
+
+train:
+  # 首次运行只复制案例，不复制已有经验。已有训练库默认拒绝覆盖。
+  # 想接着已有训练经验继续训练，明确改为 true。
+  resume: false
+
+test:
+  # 默认评价原知识库的版本 1；可改为训练工作库及训练后冻结的版本号。
+  knowledge_base: null  # 默认使用 knowledge.baseline；测试新经验时填写训练库路径
+  version: 1
+
+output_directory: outputs/runs
+llm:
+  # 使用OpenAI兼容的POST {base_url}/chat/completions接口，不绑定具体供应商SDK。
+  # API服务根地址：不要在结尾填写/chat/completions，程序会自动拼接。
+  base_url: "https://api.deepseek.com"
+  # 密钥请填写在不上传的 config.local.yaml，或设置下方环境变量。
+  api_key: ""
+  api_key_env: "RESISTANCE_LLM_API_KEY"
+  # 填写API服务实际支持的模型名称；不同供应商的模型名可能不同。
+  model: "deepseek-flash"
+  # 单次HTTP请求最长等待时间。超时只终止本次窗口决策，不会生成无依据策略。
+  timeout_seconds: 120
+  # 较低温度减少同一工况多次运行时的策略漂移。
+  temperature: 0.2
+  # 模型最大输出token数，只限制输出，不包含输入的窗口和检索证据。
+  max_tokens: 8096
+  # 首次输出不符合JSON结构或动作硬约束时，携带错误原因要求模型修正的次数。
+  validation_retries: 1
+  # 兼容接口支持response_format时保持true；不支持时可设为false。
+  use_json_response_format: true
+
+# =============================================================================

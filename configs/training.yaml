@@ -1,0 +1,117 @@
+# =============================================================================
+# 两类样本、案例与预测加权奖励Training-Free配置
+#
+# 人工有效与无人工需要调控均归入adjust_required，并使用预测质量项。
+# 不调控窗口以空动作标签作为唯一奖励标准；预测结果只保留作诊断，不参与总奖励。
+# 基础二维动作空间可表达f63/f64同步、异步、反方向及单参数动作；正式候选目录进一步
+# 屏蔽纯f63及缺少人工证据的大部分反方向动作，同时仍覆盖全部人工案例监督标签。
+# =============================================================================
+
+training:
+  mode: hybrid_predictive
+  predictor_required: true
+  # 混合路线必须把高合格率样本也交给模型学习no_adjustment，不能沿用在线RAG的
+  # rule_pass_rate预门控。该设置只影响训练进程，不修改configs/rag.yaml在线模式。
+  input_mode: llm_full_judgement
+
+dataset:
+  # 使用已经离线固化的三个文件，训练时不再从基础数据动态选择日期或重新划分。
+  # 由build_binary_resplit.py按精确来源配额构建；旧非人工调控样本全部替换。
+  train_path: datasets/hybrid_training_dataset_binary_v3/train.jsonl
+  validation_path: datasets/hybrid_training_dataset_binary_v3/validation.jsonl
+  test_path: datasets/hybrid_training_dataset_binary_v3/test.jsonl
+  manifest_path: datasets/hybrid_training_dataset_binary_v3/manifest.json
+  included_sample_kinds:
+    - adjust_required
+    - no_adjustment
+  # 这些上限只控制一次实验实际读取多少条，不改变三个固定数据集文件的身份。
+  # 正式实验使用完整100/50/50条训练/验证/测试数据。低成本烟雾实验应复制
+  # 本配置并把两个上限改回4，避免误把烟雾上限带入正式训练。
+  max_train_per_kind: null
+  max_validation_per_kind: null
+  max_test_per_kind: null
+  # 固定数据集中的全部样本都必须能找到预测输入。缺少任一分片时直接停止，
+  # 绝不在运行时排除样本，因为排除会改变固定训练/验证/测试集合。
+  require_all_predictive_samples_ready: true
+
+sampling:
+  candidates_per_task: 3
+  # 仅训练：重复动作或奖励差不足时，最多额外补采2次具体目录假设；不强制模型接受。
+  diversity_retries_per_task: 2
+  # 最大决策请求并发约为task_max_workers × candidate_max_workers。
+  # 如供应商触发限流，优先把task_max_workers降为1。
+  task_max_workers: 32
+  candidate_max_workers: 3
+  show_progress: true
+  training_temperature: 0.8
+  evaluation_temperature: 0.0
+  # 正式训练每个版本、每个验证窗口采样2次并取平均，降低单次API随机性；任何最终
+  # 缺失仍由evaluation_task_retries补采，不能用API空响应制造版本提升。
+  evaluation_candidates_per_task: 2
+  # 测试集只评价最终冻结的一个经验版本，不再承担版本对比，因此每个窗口只决策1次。
+  # 该字段不会影响验证集，也不会改变训练阶段candidates_per_task=3的多候选采样。
+  test_candidates_per_task: 1
+  # 某个验证候选在决策服务内部重试后仍为空时，再按缺失数量补采，避免基线偶发失败
+  # 被按0分后让候选经验获得虚假的相对提升。
+  evaluation_task_retries: 2
+  # 整批评价结束后，仅对仍缺失的候选串行补采；成功决策不重做，验证与测试均适用。
+  evaluation_recovery_rounds: 2
+  # 每次收尾请求前等待，第二轮加倍，避免连续撞上供应商限流。
+  evaluation_recovery_delay_seconds: 1.0
+
+reward_routing:
+  # 两类共用同一实现入口，但内部评分规则不同：需要调控采用案例+预测两项加权，
+  # 不需要调控采用严格空动作标签。人工/预测参考的差异还会在准确率中单列。
+  adjust_required: case_predictive_weighted_v1
+  no_adjustment: case_predictive_weighted_v1
+
+reward:
+  # 新路线；旧实验可显式使用legacy_routed和旧数据集/准入配置复现。
+  scheme: case_predictive_weighted_v1
+  # 仅对“无人工需要调控”样本：总奖励=案例参考项*0.4+预测质量*0.6。
+  # 没有相似案例时预测权重归一化为1。有人工参考时人工动作项权重固定为1、预测为0；
+  # 对不需要调控样本，本组权重也不生效：
+  # no_adjustment空动作奖励为1，任何调控动作奖励为0，loss仍等于1-reward。
+  case_weight: 0.4
+  prediction_weight: 0.6
+  # 同参数同方向时，幅度相似度=exp(-绝对幅度差/scale)；少调、多调、反向均为0。
+  case_delta_scale: 1.0
+  # 预测项由均值接近目标与标准差大小构成；均为exp(-偏差或标准差/尺度)。
+  prediction_mean_weight: 0.8
+  prediction_std_weight: 0.2
+  prediction_mean_scale: 2.0
+  prediction_std_scale: 5.0
+
+reflection:
+  require_action_evidence: true
+  # 人工与正常样本保留绝对高分证据；无人工窗口还允许明确优于其它候选的相对证据。
+  evidence_mode: source_aware
+  minimum_reward_gap: 0.05
+  max_operations_per_task: 2
+  minimum_proposal_support: 2
+  # 反思返回空文本、说明文字或非法JSON时，最多额外请求2次格式修正；只有最终仍
+  # 失败才计入runtime_errors，偶发供应商格式漂移不会直接丢失整个窗口的反思。
+  validation_retries: 2
+  # 只把加权总奖励较高的已采样动作作为反思证据；预测项单独最优不等于总奖励最优。
+  high_reward_tolerance: 0.05
+  minimum_high_reward: 0.75
+
+admission:
+  # 联合准入：奖励提升达标或准确率提升达标；另一项以及受保护分组均不得下降。
+  selection_metric: reward_or_accuracy
+  minimum_mean_reward_improvement: 0.01
+  # 准确率最低提升0.02，即2个百分点。
+  minimum_exact_action_accuracy_improvement: 0.02
+  maximum_valid_rate_regression: 0.0
+  # 补采后基线与候选合法率均须达到96%。
+  # 候选合法率仍不得低于基线，缺失位置继续按0分计入固定分母。
+  minimum_baseline_valid_rate: 0.96
+  minimum_candidate_valid_rate: 0.96
+  # 两个业务类别分别保护，防止平均奖励掩盖某一类退化。
+  maximum_mean_reward_regression_by_kind:
+    adjust_required: 0.0
+    no_adjustment: 0.0
+  # 在需要调控类内部单独保护人工来源，避免预测样本改善掩盖人工退化。
+  maximum_mean_reward_regression_by_source:
+    manual_adjustment: 0.0
+
