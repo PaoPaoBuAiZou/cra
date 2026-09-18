@@ -8,6 +8,10 @@ dist/
 
 # 大型数据、数据库、模型及运行产物（单独分发）
 /data/
+/data.tar
+/data.tar.gz
+/data.tgz
+/data.zip
 /config.local.yaml
 .env
 .env.*
