@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+# 模型权重与训练/缓存产物不随模型包提交
+*.pt
+outputs/
+cache/

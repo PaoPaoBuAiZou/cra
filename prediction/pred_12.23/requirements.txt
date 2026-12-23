@@ -1,0 +1,5 @@
+# pred_12.23 standalone reproduction environment (recorded 2026-12-23)
+numpy==2.4.6
+polars==1.42.1
+torch==2.12.1
+matplotlib==3.11.0
